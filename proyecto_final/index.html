@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Best Match Book</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;700&family=Lora:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --green:#1f3a2e; --green-2:#2b4d3d; --wood:#4a2418; --brass:#b88a3e; --brass-2:#d8b36a;
+  --paper:#f2ead8; --card:#fbf6e9; --ink:#2a1d14; --muted:#6e5b48; --line:#d9ccb0;
+  --serif:"Cormorant Garamond",Georgia,serif; --body:"Lora",Georgia,serif;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--body);line-height:1.55;
+  padding-bottom:env(safe-area-inset-bottom,0px)}
+header{background:var(--green);color:var(--paper);border-bottom:6px solid var(--brass);
+  padding:calc(36px + env(safe-area-inset-top,0px)) 20px 36px}
+.wrap{max-width:820px;margin:0 auto}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(2.2rem,7vw,3.4rem);line-height:1.05;margin:0 0 8px}
+header p{margin:0;color:var(--brass-2);max-width:54ch}
+.search{background:var(--wood);padding:22px 20px;border-bottom:1px solid #00000040}
+textarea{width:100%;min-height:110px;resize:vertical;padding:14px 16px;border:2px solid var(--brass);border-radius:4px;
+  background:var(--card);color:var(--ink);font:inherit;font-size:1.05rem}
+textarea:focus,button:focus-visible,a:focus-visible{outline:3px solid var(--brass-2);outline-offset:2px}
+.actions{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}
+.hint{color:var(--brass-2);font-size:.9rem;margin:0}
+button{padding:11px 26px;border:0;border-radius:4px;background:var(--brass);color:var(--wood);font:inherit;font-weight:600;cursor:pointer}
+button:hover:not(:disabled){background:var(--brass-2)}
+button:disabled{opacity:.6;cursor:progress}
+main{padding:28px 20px 64px}
+#status{margin:0 0 16px;color:var(--muted);font-style:italic}
+#status.err{color:#9b2c1d;font-style:normal}
+ol{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+
+.book{padding:16px;background:var(--card);
+  border:1px solid var(--line);border-left:8px solid var(--green-2);border-radius:3px}
+.book:nth-child(3n+2){border-left-color:var(--wood)}
+.book:nth-child(3n){border-left-color:var(--brass)}
+.rank{font-family:var(--serif);font-size:.95rem;color:var(--muted);margin:0}
+.book h2{font-family:var(--serif);font-size:1.4rem;line-height:1.15;margin:0}
+.by{margin:2px 0 8px;color:var(--muted);font-size:.95rem}
+.meta{margin:2px 0;font-size:.9rem;color:var(--muted)}
+.meta b{color:var(--ink);font-weight:600}
+.meta a{color:var(--green);text-decoration:underline;text-decoration-color:var(--brass)}
+.meta a:hover{color:var(--wood)}
+
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Best Match Book</h1>
+    <p>Find the books that best match your taste.</p>
+  </div>
+</header>
+
+<section class="search">
+  <div class="wrap">
+    <textarea id="q" aria-label="Book description" placeholder="Ex.: mistery novel, family secrets and full of plot twists"></textarea>
+    <div class="actions">
+      <p class="hint">Search shortcut: Ctrl + Enter</p>
+      <button id="go">Search</button>
+    </div>
+  </div>
+</section>
+
+<main>
+  <div class="wrap">
+    <p id="status" role="status" aria-live="polite"></p>
+    <ol id="results"></ol>
+  </div>
+</main>
+
+<script>
+/* ===== CONFIGURACIÓN ===== */
+const WORKER_URL = "https://hacedor.proyectofin.workers.dev/query"; // ← /query
+const METHOD = "POST"; // POST → {query:"..."} · GET → ?query=...
+
+const $ = id => document.getElementById(id);
+const pick = (o, keys) => { for (const k of keys) if (o[k] != null && o[k] !== "") return o[k]; };
+
+/* Acepta:
+   - Pinecone matches:  [{id, score, metadata:{title,...}}, ...]  ← /query devuelve esto
+   - Libros planos:     [{title, author, ...}, ...]
+   - Envueltos:         {results|books|data|matches|libros: [...]}
+*/
+function normalize(data){
+  const arr = Array.isArray(data)
+    ? data
+    : (data.results || data.books || data.data || data.matches || data.libros || []);
+  return arr.map(b => {
+    const m = b.metadata || b;
+    return {
+      title: pick(m, ["titulo","title","título"]) || "Sin título",
+      author: [].concat(pick(m, ["autor","author"]) || []).join(", "),
+      calificacion: m.calificacion,
+      genero: m.genero,
+      url: m.url
+    };
+  });
+}
+
+async function fetchBooks(query){
+  const res = METHOD === "GET"
+    ? await fetch(WORKER_URL + "?query=" + encodeURIComponent(query))
+    : await fetch(WORKER_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query })              // el Worker acepta {query} o {text}
+      });
+  if (!res.ok) throw new Error("El servidor respondió " + res.status);
+  return res.json();
+}
+
+async function search(){
+  const query = $("q").value.trim(), status = $("status"), list = $("results");
+  list.innerHTML = ""; status.className = "";
+  if (!query) { status.textContent = "Write a description first."; return; }
+  $("go").disabled = true; status.textContent = "Searching…";
+  try {
+    const books = normalize(await fetchBooks(query)).slice(0, 100);
+    if (!books.length) { status.textContent = "Ooops, it seems there are no books mathing your description, try something else."; return; }
+    status.textContent = "These " + books.length + " books are the best match for you" + (WORKER_URL ? "" : " (oops something went wrong)");
+    list.append(...books.map(card));
+  } catch (e) {
+    status.className = "err";
+    status.textContent = "oops something went wrong: " + e.message;
+  } finally { $("go").disabled = false; }
+}
+
+function card(b, i){
+  const li = document.createElement("li"); li.className = "book";
+  const info = document.createElement("div");
+
+  const rank = document.createElement("p");
+  rank.className = "rank"; rank.textContent = "N.º " + (i + 1);
+
+  const h = document.createElement("h2");
+  h.textContent = b.title;
+
+  const by = document.createElement("p");
+  by.className = "by"; by.textContent = b.author || "";
+
+  info.append(rank, h, by);
+
+  if (b.calificacion != null && b.calificacion !== "") {
+    const p = document.createElement("p");
+    p.className = "meta";
+    p.append(Object.assign(document.createElement("b"), {textContent:"Calificación: "}),
+             document.createTextNode(String(b.calificacion)));
+    info.append(p);
+  }
+
+  if (b.genero) {
+    const p = document.createElement("p");
+    p.className = "meta";
+    p.append(Object.assign(document.createElement("b"), {textContent:"Género: "}),
+             document.createTextNode(String(b.genero)));
+    info.append(p);
+  }
+
+  if (b.url) {
+    const p = document.createElement("p");
+    p.className = "meta";
+    const a = document.createElement("a");
+    a.href = /^https?:\/\//i.test(b.url) ? b.url : "https://" + b.url;
+    a.target = "_blank"; a.rel = "noopener";
+    a.textContent = b.url;
+    p.append(Object.assign(document.createElement("b"), {textContent:"Enlace: "}), a);
+    info.append(p);
+  }
+
+  li.append(info);
+  return li;
+}
+
+$("go").addEventListener("click", search);
+$("q").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) search(); });
+</script>
+</body>
+</html>
